@@ -91,7 +91,10 @@ function promote({ apply, reviewed, spec }) {
     warnings.push("Do not apply until screenshots and behavior have passed human review.");
 
   if (errors.length === 0) {
-    actions.push(`Move ${relative(repoRoot, sourcePath)} -> ${relative(repoRoot, targetPath)}`);
+    // 输出统一用 POSIX 分隔符：Windows 的 relative() 会给反斜杠，
+    // 而用例、文档与人工复核都按仓库内的 `/` 路径对齐。
+    const posix = (path) => relative(repoRoot, path).replaceAll("\\", "/");
+    actions.push(`Move ${posix(sourcePath)} -> ${posix(targetPath)}`);
     actions.push(
       "Rewrite pending helper imports and update the case manifest and coverage matrix paths.",
     );

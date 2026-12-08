@@ -8,6 +8,12 @@ import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
 const source = join(root, "scripts/windows-runtime-host");
+export const windowsUpdateSignatureFilename = "zcode-update-signature.exe";
+const binaryDigests = {
+  "zcode-runtime-host.exe": "binary",
+  "zcode-installer-process-helper.exe": "installerProcessHelper",
+};
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function resolveRuntimeHostBuild(
   arch,
@@ -24,8 +30,8 @@ export function resolveRuntimeHostBuild(
       ],
     };
   }
-  // Windows 上优先用 MinGW：GitHub 的 windows-latest 镜像已不再预装 Visual Studio，
-  // 写死 `-G "Visual Studio 17 2022"` 会在 CI 与本机都直接失败（2026-11-16 实测）。
+  // Windows 上默认用 MinGW：runner 是否带 Visual Studio 的 C++ 工作负载不稳定
+  // （2026-11-16 实测缺失导致构建失败），写死 `-G "Visual Studio 17 2022"` 在 CI 与本机都会挂。
   // ZCODE_RUNTIME_HOST_GENERATOR 允许显式指定生成器，供有 VS 的机器继续用 MSVC。
   const generator = process.env.ZCODE_RUNTIME_HOST_GENERATOR?.trim();
   if (generator) {
@@ -66,6 +72,22 @@ async function sourceDigest() {
   return hash.digest("hex");
 }
 
+async function buildSourceDigests(withUpdateSignature) {
+  return {
+    source: await sourceDigest(),
+    ...(withUpdateSignature
+      ? { updateSignatureSource: digest(await readFile(join(source, "update-signature.cpp"))) }
+      : {}),
+  };
+}
+
+function runtimeHostBinaries(withUpdateSignature) {
+  return Object.entries({
+    ...binaryDigests,
+    ...(withUpdateSignature ? { [windowsUpdateSignatureFilename]: "updateSignature" } : {}),
+  });
+}
+
 function run(args) {
   return new Promise((resolveRun, reject) => {
     const child = spawn(process.env.CMAKE || "cmake", args, { stdio: "inherit" });
@@ -76,74 +98,76 @@ function run(args) {
   });
 }
 
-export async function isRuntimeHostReady(outputDir, arch) {
+/**
+ * 产物目录随生成器而变：MSVC 是多配置生成器，产物落在 Release/ 子目录；
+ * MinGW Makefiles 是单配置生成器，直接落在构建根目录。
+ */
+export function resolveRuntimeHostArtifactDir(buildDir) {
+  return existsSync(join(buildDir, "Release")) ? join(buildDir, "Release") : buildDir;
+}
+
+export async function isRuntimeHostReady(outputDir, arch, { withUpdateSignature = false } = {}) {
   try {
-    const hostBytes = await readFile(join(outputDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(outputDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
     const manifest = JSON.parse(await readFile(join(outputDir, "build.json"), "utf8"));
-    return (
-      manifest.source === (await sourceDigest()) &&
-      manifest.binary === createHash("sha256").update(hostBytes).digest("hex") &&
-      manifest.installerProcessHelper === createHash("sha256").update(helperBytes).digest("hex")
-    );
+    for (const [key, value] of Object.entries(await buildSourceDigests(withUpdateSignature))) {
+      if (manifest[key] !== value) return false;
+    }
+    for (const [name, key] of runtimeHostBinaries(withUpdateSignature)) {
+      const bytes = await readFile(join(outputDir, name));
+      verifyRuntimeHostPe(bytes, arch);
+      if (manifest[key] !== digest(bytes)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-export async function buildRuntimeHost({ arch, outputDir }) {
+export async function buildRuntimeHost({ arch, outputDir, withUpdateSignature = false }) {
   const plan = resolveRuntimeHostBuild(arch);
+  const binaries = runtimeHostBinaries(withUpdateSignature);
+  const manifest = await buildSourceDigests(withUpdateSignature);
   const work = await mkdtemp(join(tmpdir(), "zcode-runtime-host-"));
   try {
-    // 源码目录含非 ASCII 字符时（例如本机放在 D 盘的中文目录下），MinGW 的 cc1plus 会把
-    // 路径按 GBK 解码成乱码后找不到文件。先把源码复制进 ASCII 临时目录再配置，
-    // 这样构建路径与仓库路径无关。
+    // 源码目录含非 ASCII 字符时（例如仓库放在中文目录下），MinGW 的 cc1plus 会把路径
+    // 按 GBK 解码成乱码后找不到文件。先把 .cpp 与 CMakeLists 复制进 ASCII 临时目录再配置；
+    // CMakeLists 里还有 acceptance / fixture 两个 EXCLUDE_FROM_ALL 目标，源文件也要一并复制。
     const buildSource = join(work, "src");
     const buildDir = join(work, "build");
     await mkdir(buildSource, { recursive: true });
-    // CMakeLists 里还声明了 acceptance / fixture 两个 EXCLUDE_FROM_ALL 目标，
-    // 它们的源文件也必须一起复制，否则 CMake 配置阶段就会报找不到源文件。
     for (const name of await readdir(source)) {
       if (!name.endsWith(".cpp") && name !== "CMakeLists.txt") continue;
       await copyFile(join(source, name), join(buildSource, name));
     }
-    await run(["-S", buildSource, "-B", buildDir, ...plan.configureArgs, "-DCMAKE_BUILD_TYPE=Release"]);
+    await run([
+      "-S",
+      buildSource,
+      "-B",
+      buildDir,
+      ...plan.configureArgs,
+      "-DCMAKE_BUILD_TYPE=Release",
+    ]);
     await run([
       "--build",
       buildDir,
       "--config",
       "Release",
       "--target",
-      "zcode-runtime-host",
-      "zcode-installer-process-helper",
+      ...binaries.map(([name]) => name.slice(0, -4)),
     ]);
-    // 产物目录随生成器而变：MSVC（Visual Studio 生成器）是多配置生成器，产物落在
-    // Release/ 子目录；MinGW Makefiles 是单配置生成器，直接落在构建根目录。
-    // 过去写死 win32 => Release/，在没有 VS 的机器上（改用 MinGW 后）必然找不到产物。
-    const releaseDir = existsSync(join(buildDir, "Release")) ? join(buildDir, "Release") : buildDir;
-    const hostBytes = await readFile(join(releaseDir, "zcode-runtime-host.exe"));
-    const helperBytes = await readFile(join(releaseDir, "zcode-installer-process-helper.exe"));
-    verifyRuntimeHostPe(hostBytes, arch);
-    verifyRuntimeHostPe(helperBytes, arch);
-    await mkdir(outputDir, { recursive: true });
-    await copyFile(
-      join(releaseDir, "zcode-runtime-host.exe"),
-      join(outputDir, "zcode-runtime-host.exe"),
-    );
-    await copyFile(
-      join(releaseDir, "zcode-installer-process-helper.exe"),
-      join(outputDir, "zcode-installer-process-helper.exe"),
-    );
-    await writeFile(
-      join(outputDir, "build.json"),
-      JSON.stringify({
-        source: await sourceDigest(),
-        binary: createHash("sha256").update(hostBytes).digest("hex"),
-        installerProcessHelper: createHash("sha256").update(helperBytes).digest("hex"),
+    // 产物目录随生成器而变：MSVC 落在 Release/ 子目录，MinGW Makefiles 直接落在构建根目录。
+    const releaseDir = resolveRuntimeHostArtifactDir(buildDir);
+    const outputs = await Promise.all(
+      binaries.map(async ([name, key]) => {
+        const bytes = await readFile(join(releaseDir, name));
+        verifyRuntimeHostPe(bytes, arch);
+        manifest[key] = digest(bytes);
+        return [name, bytes];
       }),
     );
+    await mkdir(outputDir, { recursive: true });
+    for (const [name, bytes] of outputs) await writeFile(join(outputDir, name), bytes);
+    await writeFile(join(outputDir, "build.json"), JSON.stringify(manifest));
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -158,9 +182,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const outputDir =
     args.find((arg) => arg.startsWith("--output-dir="))?.slice(13) ||
     join(root, "packages/desktop/bundled-tools", `win32-${arch}`, "runtime-host");
+  const withUpdateSignature = args.includes("--with-update-signature");
   if (!args.includes("--if-windows") || process.platform === "win32") {
-    if (!args.includes("--ensure") || !(await isRuntimeHostReady(outputDir, arch))) {
-      await buildRuntimeHost({ arch, outputDir });
+    if (
+      !args.includes("--ensure") ||
+      !(await isRuntimeHostReady(outputDir, arch, { withUpdateSignature }))
+    ) {
+      await buildRuntimeHost({ arch, outputDir, withUpdateSignature });
     }
   }
 }

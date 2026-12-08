@@ -52,7 +52,12 @@ describe("fetchProviderModels 内置配置匹配", () => {
     );
 
     expect(result.success).toBe(true);
-    expect(result.models.map((model) => model.modelId)).toEqual(["GLM-5.3", "GLM-5.3-Flash"]);
+    // 上游 4.2.0 的内置模板补了 GLM-5.4，期望值随内置配置更新。
+    expect(result.models.map((model) => model.modelId)).toEqual([
+      "GLM-5.4",
+      "GLM-5.3",
+      "GLM-5.3-Flash",
+    ]);
     expect(result.models.every((model) => model.source === "builtin")).toBe(true);
   });
 
@@ -113,6 +118,7 @@ describe("fetchProviderModels 内置配置匹配", () => {
 
     expect(result.success).toBe(true);
     expect(result.models.map((model) => model.modelId)).toEqual([
+      "GLM-5.4",
       "GLM-5.3-Flash",
       "GLM-5.2",
       "GLM-5-Turbo",

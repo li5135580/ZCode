@@ -21,6 +21,8 @@ export interface AgentProfile {
   modelSelection?: ModelSelection;
   /** 多模型链（新功能，优先级高于 modelSelection） */
   modelChain?: SubagentModelChain;
+  /** 仅内置 profile：用户选了「跟随主模型」，不套用默认模型规则。不进入跨进程 schema。 */
+  inheritParentModel?: boolean;
   name: string;
   path?: string;
   permissionMode?: AgentPermissionMode;

@@ -59,6 +59,7 @@
   "packages/desktop/test/e2eNetworkCaptureRedaction.test.ts",
   "packages/desktop/test/e2eNetworkCaptureReplay.test.ts",
   "packages/desktop/test/e2eNodeCoverageNormalization.test.ts",
+  "packages/desktop/test/e2ePdfPageLimitFixture.test.ts",
   "packages/desktop/test/e2ePrelaunchedElectron.test.ts",
   "packages/desktop/test/e2eProcessCleanup.test.ts",
   "packages/desktop/test/e2ePromotionAuditTransaction.test.ts",
@@ -200,8 +201,6 @@
   "packages/zcode-server-cli/test/verifyRemoteSshTarget.test.ts",
   "scripts/check-document-libreoffice.test.ts",
   "scripts/check-document-python.test.ts",
-  "packages/desktop/test/credential-keyring-assets.test.ts",
-  "packages/desktop/test/stdioTapCredentialRedaction.test.ts",
   "scripts/preinstalled-tools/catalog.test.ts",
   "scripts/test/audit-conversation-session-json-out.test.mjs"
 ]

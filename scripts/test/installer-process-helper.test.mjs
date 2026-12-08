@@ -5,7 +5,11 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { resolveRuntimeHostBuild, verifyRuntimeHostPe } from "../build-windows-runtime-host.mjs";
+import {
+  resolveRuntimeHostArtifactDir,
+  resolveRuntimeHostBuild,
+  verifyRuntimeHostPe,
+} from "../build-windows-runtime-host.mjs";
 
 const source = resolve(import.meta.dirname, "../windows-runtime-host");
 const logName = "ZCode-process-cleanup.log";
@@ -138,8 +142,10 @@ test(
       cmake.child.stdin.end();
       await expectExit(cmake, 0);
     }
-    const helper = join(build, "Release/zcode-installer-process-helper.exe");
-    const fixture = join(build, "Release/zcode-installer-process-fixture.exe");
+    // 无 VS 的机器走 MinGW 单配置生成器，产物不在 Release/ 下，按实际目录取。
+    const releaseDir = resolveRuntimeHostArtifactDir(build);
+    const helper = join(releaseDir, "zcode-installer-process-helper.exe");
+    const fixture = join(releaseDir, "zcode-installer-process-fixture.exe");
     for (const executable of [helper, fixture]) {
       verifyRuntimeHostPe(await readFile(executable), arch);
     }

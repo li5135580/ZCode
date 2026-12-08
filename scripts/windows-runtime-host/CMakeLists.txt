@@ -5,9 +5,11 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_executable(zcode-runtime-host main.cpp)
 add_executable(zcode-runtime-host-acceptance EXCLUDE_FROM_ALL acceptance.cpp)
 add_executable(zcode-installer-process-helper installer-process-helper.cpp)
+add_executable(zcode-update-signature EXCLUDE_FROM_ALL update-signature.cpp)
+target_link_libraries(zcode-update-signature PRIVATE wintrust crypt32)
 add_executable(zcode-installer-process-fixture EXCLUDE_FROM_ALL installer-process-fixture.cpp)
 target_link_libraries(zcode-installer-process-fixture PRIVATE advapi32)
-foreach(target zcode-runtime-host zcode-runtime-host-acceptance zcode-installer-process-helper zcode-installer-process-fixture)
+foreach(target zcode-runtime-host zcode-runtime-host-acceptance zcode-installer-process-helper zcode-installer-process-fixture zcode-update-signature)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /utf-8)
   else()
@@ -15,3 +17,10 @@ foreach(target zcode-runtime-host zcode-runtime-host-acceptance zcode-installer-
     target_link_options(${target} PRIVATE -municode -static)
   endif()
 endforeach()
+if(NOT MSVC)
+  # MinGW 的 wintrust.h 用 NTDDI_VERSION 门控 WINTRUST_CATALOG_INFO::hCatAdmin
+  # （NTDDI_WIN8 起才声明）。不显式抬到 Win10 时该成员不存在，update-signature.cpp
+  # 会在 `input.hCatAdmin = ...` 处编译失败；MSVC 的 SDK 头默认就是最新，所以上游没暴露。
+  # 只给这个目标加：installer-process-helper.cpp 自己把 _WIN32_WINNT 钉在 Win7。
+  target_compile_definitions(zcode-update-signature PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000000)
+endif()

@@ -64,7 +64,10 @@ async function createFakeNpmTarball(
   await mkdir(join(packageRoot, ...spawnArgsSegments.slice(0, -1)), { recursive: true });
   await writeFile(join(packageRoot, ...spawnArgsSegments), options.spawnSource ?? spawnArgsSource);
   const tarballPath = join(root, "npm.tgz");
-  await execFileAsync("tar", ["-czf", tarballPath, "-C", sourceRoot, "package"]);
+  // 用相对路径 + cwd 打包：Windows 上 Node 直接 spawn Git Bash 的 GNU tar 时，
+  // 绝对路径里的盘符冒号会被当成远程主机名（`Cannot connect to C: resolve failed`），
+  // 而 bsdtar 不认 --force-local。相对路径对两种 tar 都安全。
+  await execFileAsync("tar", ["-czf", "npm.tgz", "-C", "source", "package"], { cwd: root });
   const integrity = `sha512-${createHash("sha512")
     .update(await readFile(tarballPath))
     .digest("base64")}`;

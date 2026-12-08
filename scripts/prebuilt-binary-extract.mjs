@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import process from "node:process";
-import { runCommand } from "./spawn-command.mjs";
+import { runCommand, runCommandAndReadStdout } from "./spawn-command.mjs";
 
 // Bugfix: Windows GNU tar（Git Bash）会把绝对路径里的盘符冒号（C:）当成远程主机名，
 // 反斜杠路径也会被 MSYS 参数转换破坏。tar 参数统一转正斜杠，路径优先改用
@@ -46,6 +46,28 @@ function resolveTarArchiveArg(archivePath, cwd) {
   return resolveTarPathArg(archivePath, cwd);
 }
 
+let forceLocalSupport;
+
+/**
+ * 当前 `tar` 是否是支持 `--force-local` 的 GNU tar。
+ *
+ * Windows 上 PATH 里可能是 Git 自带的 GNU tar（支持），也可能是系统目录里的
+ * bsdtar（不支持并直接报错）。探测一次即可，结果缓存到进程结束。
+ */
+function tarSupportsForceLocal() {
+  if (forceLocalSupport === undefined) {
+    try {
+      const output = runCommandAndReadStdout("tar", ["--version"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      forceLocalSupport = /GNU tar/i.test(output);
+    } catch {
+      forceLocalSupport = false;
+    }
+  }
+  return forceLocalSupport;
+}
+
 export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cwd }) {
   mkdirSync(extractDir, { recursive: true });
   if (archiveExt === "zip") {
@@ -69,12 +91,14 @@ export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cw
   // 主机 D 上的路径），报 `Cannot connect to D: resolve failed`。`--force-local`
   // 专门关闭这一解释；它是全局选项，必须出现在归档路径之前。
   // 注意 CI 上仓库在 D 盘、临时目录在 C 盘，跨盘符无法靠相对路径规避。
+  // 但 `--force-local` 只有 GNU tar 支持：Windows 自带的是 bsdtar，见到该选项
+  // 直接报 `Option --force-local is not supported`。所以先探测再用。
   if (process.platform === "win32") {
     runCommand(
       "tar",
       [
         // 全局选项，必须排在 -xzf 之前：紧跟 -f 会被当作归档文件名。
-        "--force-local",
+        ...(tarSupportsForceLocal() ? ["--force-local"] : []),
         "-xzf",
         toTarPosixPath(archivePath),
         "-C",

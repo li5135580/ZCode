@@ -31,11 +31,13 @@ function resolveModel(
 }
 
 describe("内置模型规则的变体命名覆盖", () => {
-  it("glm-5.3 及其变体给出 1M 上下文与多模态能力", async () => {
+  it("glm-5.3 及其变体给出声明上下文与多模态能力", async () => {
     const rules = await loadBuiltinRules();
 
+    // 上游 4.2.0 起基础版 glm-5.3 声明 500k（更具体的 `.*glm-5\.3` 规则排在 1M 泛规则之后），
+    // 视觉变体仍走 1M 泛规则。
     const base = resolveModel(rules, "glm-5.3");
-    expect(base.properties?.contextWindow).toBe(1_000_000);
+    expect(base.properties?.contextWindow).toBe(500_000);
     expect(base.optionSpecs?.maxOutputTokens?.max).toBe(128_000);
 
     // flash / flashx 是视觉变体：输入能力必须包含图像，不能退化成纯文本。

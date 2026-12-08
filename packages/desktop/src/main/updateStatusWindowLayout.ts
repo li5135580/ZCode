@@ -68,7 +68,11 @@ export function resolveUpdateStatusWindowHeight(state: UpdateStatePayload): numb
     return UPDATE_STATUS_WINDOW_NOTES_HEIGHT;
   }
   if (state.kind === "update-downloaded") {
-    return UPDATE_STATUS_WINDOW_READY_HEIGHT;
+    // 上游 v4.2.0 起，待重启态会显示安装包验签结果（校验中 / 通过 / 无效 / 不可用），
+    // 多出来的状态行需要进度态那一档高度；没有验签结果时仍是紧凑的「只有重启按钮」。
+    return state.installVerification
+      ? UPDATE_STATUS_WINDOW_PROGRESS_HEIGHT
+      : UPDATE_STATUS_WINDOW_READY_HEIGHT;
   }
   return UPDATE_STATUS_WINDOW_COMPACT_HEIGHT;
 }
