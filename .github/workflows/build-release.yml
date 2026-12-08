@@ -22,9 +22,10 @@ jobs:
           # 未签名构建依赖 electron-builder 的 ad-hoc 签名（arm64 强制要求），
           # 用户首次打开需要右键「打开」或清除 quarantine 属性。
           # macos-latest 与 macos-14 都出现过「排队拿不到 runner 被取消」（runner 名为空、
-          # 0 步骤、1 秒内结束）。两个标签指向不同容量的池子，轮换使用比固定其一更稳；
-          # 若 macos-latest 再次被取消，改回 macos-14 即可（arm64 产物形态不变）。
-          - os: macos-latest
+          # 0 步骤、恰好 15 分钟结束）。2026-12-08 发 v4.2.0-fork.1 时 macos-latest 再次
+          # 排队超时，连带把 `needs: build` 的 release job 一起跳过、整条流水线判失败。
+          # 固定到 macos-14 是实测能立刻拿到 runner 的标签，优先用它。
+          - os: macos-14
             target: mac
             arch: arm64
           - os: ubuntu-latest
