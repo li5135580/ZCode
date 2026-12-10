@@ -24,6 +24,7 @@ import {
   ProviderConnectionSection,
   ProviderModelsSection,
 } from "./ProviderCardSections.js";
+import { ProviderHeadersEditor } from "./ProviderHeadersEditor.js";
 import { resolveModelProviderDisplayName } from "./constants.js";
 import { useProviderDetailFeedback } from "./ProviderDetailFeedback.js";
 import { MODEL_PROVIDER_TEXT_IDLE_TRIGGER_MS, useIdleTrigger } from "./useIdleTrigger.js";
@@ -192,6 +193,10 @@ export function InlineEditableProviderCard({
   );
   const [baseUrlValue, setBaseUrlValue] = useState(provider.config.api?.baseUrl ?? "");
   const [apiKeyValue, setApiKeyValue] = useState(getProviderFormApiKey(provider));
+  // 二开：自定义请求头。行编辑器内部维护半成品行，这里只收完整键值对。
+  const [headersValue, setHeadersValue] = useState<Record<string, string>>(
+    provider.config.api?.headers ?? {},
+  );
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [savingEnabled, setSavingEnabled] = useState(false);
   const authoritativeModels = useMemo(
@@ -233,6 +238,7 @@ export function InlineEditableProviderCard({
     apiFormat: provider.config.api?.type ?? "anthropic-messages",
     baseUrlValue: provider.config.api?.baseUrl ?? "",
     apiKeyValue: getProviderFormApiKey(provider),
+    headersValue: provider.config.api?.headers ?? {},
   });
 
   useEffect(() => {
@@ -263,6 +269,14 @@ export function InlineEditableProviderCard({
     syncField("apiFormat", resolvedApiFormat, setApiFormat);
     syncField("baseUrlValue", resolvedBaseUrl, setBaseUrlValue);
     syncField("apiKeyValue", resolvedApiKey, setApiKeyValue);
+    // headers 是对象：引用比较会把值相同的外部刷新误判为用户编辑，这里用值级比较。
+    if (!dirtyProviderFieldsRef.current.has("headersValue")) {
+      const resolvedHeaders = provider.config.api?.headers ?? {};
+      if (JSON.stringify(draftRef.current.headersValue) !== JSON.stringify(resolvedHeaders)) {
+        draftRef.current.headersValue = resolvedHeaders;
+        setHeadersValue(resolvedHeaders);
+      }
+    }
   }, [provider]);
 
   const markDraftDirty = useCallback((field: keyof ProviderDraftValues) => {
@@ -518,6 +532,16 @@ export function InlineEditableProviderCard({
       markDraftDirty("apiKeyValue");
       draftRef.current.apiKeyValue = value;
       setApiKeyValue(value);
+      scheduleIdleDraftSave();
+    },
+    [markDraftDirty, scheduleIdleDraftSave],
+  );
+
+  const handleHeadersValueChange = useCallback(
+    (value: Record<string, string>) => {
+      markDraftDirty("headersValue");
+      draftRef.current.headersValue = value;
+      setHeadersValue(value);
       scheduleIdleDraftSave();
     },
     [markDraftDirty, scheduleIdleDraftSave],
@@ -864,6 +888,13 @@ export function InlineEditableProviderCard({
             onToggleApiKeyVisibility={() => setApiKeyVisible((value) => !value)}
           />
         ) : null}
+
+        <ProviderHeadersEditor
+          // 行编辑器内部持有半成品行，切换供应商必须重建；外部刷新靠父层值级同步。
+          key={provider.providerId}
+          headers={headersValue}
+          onChange={handleHeadersValueChange}
+        />
 
         <ProviderModelsSection
           // 不同 Provider 可以有同名模型；不能复用上一供应商的打开中草稿和版本。

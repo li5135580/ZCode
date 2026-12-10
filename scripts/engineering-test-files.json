@@ -192,6 +192,7 @@
   "packages/ui/test/subagentsModelChainI18n.test.ts",
   "packages/ui/test/subagentsModelChainMounting.test.ts",
   "packages/ui/test/subagentsModelChainWiring.test.ts",
+  "packages/ui/test/providerRequestHeaders.test.tsx",
   "packages/ui/test/updateStatusDialogReleaseNotes.test.ts",
   "packages/ui/test/useComposerUsageStatusBar.test.ts",
   "packages/web/test/viteConfigLoad.test.ts",
