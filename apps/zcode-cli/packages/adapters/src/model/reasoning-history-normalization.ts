@@ -130,7 +130,9 @@ export function repairReasoningHistoryAfterRejection(
   if (providerKind === "anthropic" && isThinkingSignatureRejection(error)) {
     repaired = removeRejectedReasoning(projectedMessages);
   } else if (providerKind === "openai" && isOpenAiEncryptedReasoningRejection(error)) {
-    repaired = removeOpenAiEncryptedReasoning(projectedMessages);
+    // 删完密文可能整条变空；严格的 Responses 兼容网关拒绝空 output_text
+    // （400 "text is required"），拒绝修复的重试请求同样要补占位。
+    repaired = repairEmptyAssistantContent(removeOpenAiEncryptedReasoning(projectedMessages));
   } else {
     return undefined;
   }
@@ -237,7 +239,9 @@ export function normalizeOpenAiReasoningHistory(
     targetModel,
     hasOpenAiEncryptedReasoning,
   );
-  return removeReasoningBeforeRepairMarker(compatibleHistory, removeOpenAiEncryptedReasoning);
+  return repairEmptyAssistantContent(
+    removeReasoningBeforeRepairMarker(compatibleHistory, removeOpenAiEncryptedReasoning),
+  );
 }
 
 /**
@@ -290,8 +294,9 @@ function withoutGoogleReplay(message: ModelInputMessage): ModelInputMessage {
   return changed ? { ...message, content, ...(toolCalls ? { toolCalls } : {}) } : message;
 }
 
-// 只删带密文的块；同一 itemId 剩下的段由 transform 的按 itemId 规则删掉。Responses 接受没有输出项的
-// assistant 轮次，不需要 Anthropic 那样补占位文本。
+// 只删带密文的块；同一 itemId 剩下的段由 transform 的按 itemId 规则删掉。官方 Responses 接受
+// 没有输出项的 assistant 轮次，但严格的兼容网关会拒绝（400 "text is required"）；删空的
+// assistant 由外层 repairEmptyAssistantContent 统一补占位。
 function removeOpenAiEncryptedReasoning(messages: ModelInputMessage[]): ModelInputMessage[] {
   return filterReasoningBlocks(messages, hasOpenAiEncryptedReasoning);
 }
@@ -468,9 +473,11 @@ function mapMessages(
   return result ?? messages;
 }
 
-// 非末尾、没有工具调用、内容为空或只剩空白文字的回复补 `(no content)`，不删除这条回复。
-// core 投影的请求一般走不到这里：没有可见内容的回复已被删除，留作估算锚点的空回复存成空字符串，
-// 这里只处理数组。主要是调用方自己拼的消息（MCP Apps sampling）有这种内容。
+// 非末尾、没有工具调用、内容为空（空字符串/空数组/只剩空白文字）的回复补 `(no content)`，不删除这条回复。
+// core 投影保留的估算锚点空回复存成空字符串（isReasoningOnlyOrBlankAssistant 对字符串不删）；
+// 官方 Responses 虽接受空 output_text，严格的兼容网关（实测 GLM 中转）会把整包请求 400
+// "text is required" 拒掉，之后每个请求带着这条空消息反复失败，OpenAI 路径同样需要补占位。
+// 空数组由 every 恒真覆盖；MCP Apps sampling 自拼的空白数组消息也走这条修复。
 function repairEmptyAssistantContent(messages: ModelInputMessage[]): ModelInputMessage[] {
   let result: ModelInputMessage[] | undefined;
 
@@ -478,9 +485,8 @@ function repairEmptyAssistantContent(messages: ModelInputMessage[]): ModelInputM
     const message = messages[index]!;
     if (
       message.role !== "assistant" ||
-      !Array.isArray(message.content) ||
-      !message.content.every((block) => block.type === "text" && block.text.trim().length === 0) ||
-      hasToolCalls(message)
+      hasToolCalls(message) ||
+      !isBlankAssistantContent(message.content)
     ) {
       continue;
     }
@@ -493,6 +499,11 @@ function repairEmptyAssistantContent(messages: ModelInputMessage[]): ModelInputM
   }
 
   return result ?? messages;
+}
+
+function isBlankAssistantContent(content: ModelInputMessage["content"]): boolean {
+  if (typeof content === "string") return content.trim().length === 0;
+  return content.every((block) => block.type === "text" && block.text.trim().length === 0);
 }
 
 function isSignedOrRedactedReasoning(block: ModelReasoningContentBlock): boolean {

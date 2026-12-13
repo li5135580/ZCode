@@ -415,12 +415,24 @@ function objectKeys(value: unknown): string[] | undefined {
 }
 
 export function isSuspiciousStreamDiagnostics(diagnostics: StreamDiagnostics): boolean {
-  return isSuspiciousModelCompletion({
-    finishReason: diagnostics.finishReason,
-    textLength: diagnostics.textDeltaChars,
-    toolCallCount: diagnostics.toolCallCount,
-    usage: diagnostics.usage,
-  });
+  return (
+    isSuspiciousModelCompletion({
+      finishReason: diagnostics.finishReason,
+      textLength: diagnostics.textDeltaChars,
+      toolCallCount: diagnostics.toolCallCount,
+      usage: diagnostics.usage,
+    }) ||
+    // 二开：stop 形态的假完成也要能进自然 EOF 的整块检查（业务错误探测 + 空响应重试
+    // 都在这个门控里）。上游原判定只认「非 stop finish + 零 usage」。
+    isZeroOutputModelCompletion({
+      finishReason: diagnostics.finishReason,
+      rawFinishReason: diagnostics.rawFinishReason,
+      reasoningLength: diagnostics.reasoningDeltaChars,
+      textLength: diagnostics.textDeltaChars,
+      toolCallCount: diagnostics.toolCallCount,
+      usage: diagnostics.usage,
+    })
+  );
 }
 
 const CONTEXT_LIMIT_FINISH_REASONS = new Set([
@@ -493,13 +505,31 @@ export function isZeroOutputModelCompletion(input: {
   return (
     input.finishReason !== undefined &&
     input.reasoningLength === 0 &&
-    isSuspiciousModelCompletion({
+    (isSuspiciousModelCompletion({
       finishReason: input.finishReason,
       textLength: input.textLength,
       toolCallCount: input.toolCallCount,
       usage: input.usage,
-    })
+    }) ||
+      // 二开：GLM 网关等上游会返回 finish_reason=stop、usage 照常计费却零输出的「假完成」
+      // （实测 outputTokens≈28、reasoningTokens=1，text/toolCalls/reasoning 全空）。上游判定
+      // 只认「非 stop finish + 零 usage」，这种形态直接放行，回合零输出结束、assistant 落成
+      // 空消息毒化后续请求。stop + 无可见输出 + 无服务端工具调用同样按空响应重试一次；
+      // usage 是否为零不改变「什么都没产出」的事实。reasoningLength 仍要求 0：思考已经
+      // 流出再重试会产生重复的前奏事件（重试路径假设本尝试未提交任何输出）。
+      isStopCompletionWithoutOutput(input))
   );
+}
+
+function isStopCompletionWithoutOutput(input: {
+  finishReason?: string;
+  textLength: number;
+  toolCallCount: number;
+  usage?: ModelUsage;
+}): boolean {
+  if (input.textLength !== 0 || input.toolCallCount !== 0) return false;
+  if (hasServerToolUse(input.usage)) return false;
+  return input.finishReason?.trim().toLowerCase() === "stop";
 }
 
 function isSuspiciousModelCompletion(input: {
@@ -523,9 +553,7 @@ function isNonStopFinish(finishReason?: string): boolean {
 
 function isZeroUsage(usage?: ModelUsage): boolean {
   if (!usage) return true;
-  const serverToolUse =
-    (usage.serverToolUse?.webSearchRequests ?? 0) + (usage.serverToolUse?.webFetchRequests ?? 0);
-  if (serverToolUse > 0) return false;
+  if (hasServerToolUse(usage)) return false;
   const total =
     usage.totalTokens ??
     (usage.inputTokens ?? 0) +
@@ -534,6 +562,13 @@ function isZeroUsage(usage?: ModelUsage): boolean {
       (usage.cacheWriteTokens ?? 0) +
       (usage.reasoningTokens ?? 0);
   return total === 0;
+}
+
+function hasServerToolUse(usage?: ModelUsage): boolean {
+  return (
+    (usage?.serverToolUse?.webSearchRequests ?? 0) + (usage?.serverToolUse?.webFetchRequests ?? 0) >
+    0
+  );
 }
 
 function toLogError(error: unknown): Error {

@@ -424,8 +424,9 @@ function projectRequestHistory(
     // 二开：上游原本在这里直接 return，导致 openai-compatible / gateway / custom
     // 端点在「A 家历史 → B 家模型」时把上一家的 reasoning 原样透传。二开用户几乎
     // 都用 openai-compatible 自定义端点，因此这条兜底分支必须同样做跨模型清理。
-    // 用 OpenAI 版归一化而非 Anthropic 版：后者会补 "(no content)" 占位，
-    // 那是为了满足 Anthropic 的 thinking 配对要求，对其它端点没有必要。
+    // 用 OpenAI 版归一化而非 Anthropic 版：Anthropic 版还会做 thinking 配对等
+    // 结构规则，对其它端点不适用；两版现在都会给空回复补 "(no content)" 占位——
+    // 严格的 Responses 兼容网关会拒绝空 output_text（实测 400 "text is required"）。
     const messages = normalizeOpenAiReasoningHistory(request.messages, targetModel);
     return messages === request.messages ? request : { ...request, messages };
   }

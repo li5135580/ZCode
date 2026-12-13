@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelInputMessage, ModelMessageContentBlock } from "@zcode/contracts";
 import {
   isThinkingSignatureRejection,
+  normalizeOpenAiReasoningHistory,
   normalizeReasoningHistory,
   removeRejectedReasoning,
   thinkingSignatureRejectionEvidence,
@@ -577,6 +578,110 @@ describe("ordered assistant entries", () => {
     expect(requestOrder(projected[3])).toEqual(["R", "S", "t1"]);
     expect(projected.slice(beforeRepair.length)).toEqual(later.slice(beforeRepair.length));
     expect(later).toEqual(snapshot);
+  });
+});
+
+describe("openai history empty assistant repair", () => {
+  const target = modelIdentity("provider-b/model-b");
+
+  it("fills a blank-string estimation-anchor assistant with (no content)", () => {
+    const messages: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      { role: "assistant", content: "" },
+      { role: "user", content: "继续" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toEqual([
+      { role: "user", content: "first" },
+      { role: "assistant", content: [{ type: "text", text: "(no content)" }] },
+      { role: "user", content: "继续" },
+    ]);
+  });
+
+  it("fills an empty-array assistant with (no content)", () => {
+    const messages: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      { role: "assistant", content: [] },
+      { role: "user", content: "second" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toEqual([
+      { role: "user", content: "first" },
+      { role: "assistant", content: [{ type: "text", text: "(no content)" }] },
+      { role: "user", content: "second" },
+    ]);
+  });
+
+  it("fills a whitespace-only string assistant but keeps visible text untouched", () => {
+    const messages: ModelInputMessage[] = [
+      { role: "assistant", content: "  \n " },
+      { role: "assistant", content: "visible answer" },
+      { role: "user", content: "next" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toEqual([
+      { role: "assistant", content: [{ type: "text", text: "(no content)" }] },
+      { role: "assistant", content: "visible answer" },
+      { role: "user", content: "next" },
+    ]);
+  });
+
+  it("keeps the trailing blank-string assistant as the continuation anchor", () => {
+    const messages: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      { role: "assistant", content: "" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toBe(messages);
+  });
+
+  it("does not touch tool-call-only assistants", () => {
+    const messages: ModelInputMessage[] = [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "call_1", name: "Read", input: { path: "a" } }],
+      },
+      { role: "tool", toolCallId: "call_1", content: "ok" },
+      { role: "user", content: "next" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toBe(messages);
+  });
+
+  it("repairs an assistant emptied by encrypted-reasoning stripping", () => {
+    const messages: ModelInputMessage[] = [
+      assistantWithReasoning(
+        [
+          {
+            type: "reasoning",
+            text: "cipher",
+            providerOptions: { openai: { reasoningEncryptedContent: "enc_1" } },
+          },
+        ],
+        modelIdentity("provider-a/model-a"),
+      ),
+      { role: "user", content: "next" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toEqual([
+      {
+        role: "assistant",
+        ...modelIdentity("provider-a/model-a"),
+        content: [{ type: "text", text: "(no content)" }],
+      },
+      { role: "user", content: "next" },
+    ]);
+  });
+
+  it("keeps the original reference when no repair is needed", () => {
+    const messages: ModelInputMessage[] = [
+      { role: "user", content: "first" },
+      { role: "assistant", content: "answer" },
+      { role: "user", content: "second" },
+    ];
+
+    expect(normalizeOpenAiReasoningHistory(messages, target)).toBe(messages);
   });
 });
 

@@ -256,9 +256,16 @@ describe("provider receive timing before stream buffers", () => {
     const started = installTransport(() => response(frames));
     const run = harness();
     const done = run.run();
+    // 二开：stop + 零输出的假完成现在会触发一次空响应重试（usage 已计费也一样），
+    // 两次尝试都无内容后完成；timing 语义不变——仍不发明首字时间。
     await started();
     await vi.advanceTimersByTimeAsync(1200);
+    await started(2);
+    await vi.advanceTimersByTimeAsync(1200);
     await done;
+    expect(
+      run.status.filter((event) => event.type === "model_request_started"),
+    ).toHaveLength(2);
     expect(run.completed().timeToFirstContentMs).toBeUndefined();
   });
   it.each(["text", "reasoning", "tool"] as const)(

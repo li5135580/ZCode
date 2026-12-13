@@ -268,7 +268,7 @@ describe.each(["stream", "generate"] as const)("%s empty completion finish seman
       }
     });
 
-    it.each(["stop", "tool-calls", "tool_calls"])(
+    it.each(["tool-calls", "tool_calls"])(
       "preserves the existing no-retry behavior for %s",
       async (finishReason) => {
         const run = harness(finishReason, "unrecognized_provider_marker", rawSource);
@@ -279,6 +279,54 @@ describe.each(["stream", "generate"] as const)("%s empty completion finish seman
         expect(result).toHaveProperty("finishReason", finishReason);
       },
     );
+
+    // 二开：GLM 网关会返回 finish_reason=stop、usage 照常计费却零输出的假完成
+    // （实测 outputTokens≈28、reasoningTokens=1，text/toolCalls 全空），上游判定
+    // 「非 stop finish + 零 usage」拦不住，回合零输出结束并把空 assistant 留进历史。
+    it("retries a stop finish with no visible output and billed usage once", async () => {
+      const usage = {
+        inputTokens: 334743,
+        outputTokens: 28,
+        totalTokens: 334771,
+        outputTokenDetails: { reasoningTokens: 1 },
+      };
+      const run = harness("stop", undefined, "direct", "", { usage });
+      const result = await run.read(mode);
+
+      expect(run.attempts).toBe(2);
+      expect(run.status.filter((event) => event.type === "model_retry_scheduled")).toHaveLength(1);
+      expect(run.status.filter((event) => event.type === "model_request_failed")).toMatchObject([
+        { retryable: true },
+      ]);
+      expect(result).toMatchObject({
+        finishReason: "stop",
+        usage: { inputTokens: 334743, outputTokens: 28, reasoningTokens: 1 },
+      });
+    });
+
+    it("retries a stop finish with zero usage once", async () => {
+      const run = harness("stop", undefined, "direct");
+      const result = await run.read(mode);
+
+      expect(run.attempts).toBe(2);
+      expect(run.status.filter((event) => event.type === "model_retry_scheduled")).toHaveLength(1);
+      expect(result).toHaveProperty("finishReason", "stop");
+    });
+
+    it("does not retry a stop finish with server tool use only", async () => {
+      const usage = {
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        raw: { server_tool_use: { web_search_requests: 1 } },
+      };
+      const run = harness("stop", undefined, "direct", "", { usage });
+      const result = await run.read(mode);
+
+      expect(run.attempts).toBe(1);
+      expect(run.status.some((event) => event.type === "model_retry_scheduled")).toBe(false);
+      expect(result).toMatchObject({ finishReason: "stop" });
+    });
 
     it.each(
       [

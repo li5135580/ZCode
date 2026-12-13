@@ -540,6 +540,9 @@ describe("Model", () => {
         receivedHeaders.push(options.headers);
         return {
           fullStream: (async function* () {
+            // 带上可见输出，避免触发二开的「stop + 零输出假完成」重试（与本测试的
+            // auth 头断言无关，那套重试会给 receivedHeaders 多加一条）。
+            yield { type: "text-delta", id: "text", text: "ok" };
             yield {
               type: "finish",
               finishReason: "stop",
