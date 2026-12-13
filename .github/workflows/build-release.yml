@@ -344,3 +344,4 @@ jobs:
             echo "deleting release: $tag"
             gh release delete "$tag" --yes
           done
+# 2026-12-13: touch workflow to reset Actions auto-disable state
